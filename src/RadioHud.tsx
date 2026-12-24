@@ -86,7 +86,7 @@ export function RadioHud({ slot, view }: { slot: Slot; view: View }) {
           h = Math.max(1, screen.height)
         const gap = touch ? 12 : 24
         const width = touch
-          ? Math.min(208, w * 0.43, (h * 0.29) / ratio)
+          ? Math.min(222, w * 0.52, (h * 0.34) / ratio)
           : Math.min(280, Math.max(216, h * 0.315), w * 0.41, (h * 0.42) / ratio)
         const height = width * ratio
         const x = 1 - (width + 2 * gap) / w

@@ -1,11 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { Radio, HOLD_MS, LEASE_MS, LEVEL, MAX_TALK_MS, type Packet, type Slot, type Cue } from '../src/radio.ts'
+import { Radio, HOLD_MS, LEASE_MS, MAX_TALK_MS, type Packet, type Slot, type Cue } from '../src/radio.ts'
+
+function receiving(level: number | undefined) {
+  assert.ok(level !== undefined && level >= 0.775 && level < 0.78)
+}
 
 function room() {
   let time = 10000
   const held = new Map<Slot, string>()
   const radios = new Map<string, Radio>()
+  const faults = { send: false, clear: 0 }
   const packets: { senderId: string; timestamp: number; payload: Packet }[] = []
   let n = 0
   function pick(unit: Slot, id: string) {
@@ -24,11 +29,16 @@ function room() {
           overrides.set(user, v)
         },
         clearOverride(user) {
+          if (faults.clear > 0) {
+            faults.clear--
+            throw Error('host unavailable')
+          }
           writes.push('clear ' + user)
           overrides.delete(user)
         },
       },
       send(payload) {
+        if (faults.send) throw Error('transport unavailable')
         packets.push({ senderId: id, timestamp: time, payload })
       },
       cue: (c) => cues.push(c),
@@ -80,6 +90,7 @@ function room() {
     deliver,
     held,
     packets,
+    faults,
     skip(ms: number) {
       time += ms
     },
@@ -109,7 +120,7 @@ test('blur cancels TX and partial taps without changing channel or losing recept
   a.radio.up()
   assert.equal(a.radio.view().address, 'CH 02')
   b.talk()
-  assert.equal(a.overrides.get('Guest'), LEVEL)
+  receiving(a.overrides.get('Guest'))
 })
 
 test('CH, ALL and idle: only the addressed holder changes a voice, no feedback', () => {
@@ -123,7 +134,7 @@ test('CH, ALL and idle: only the addressed holder changes a voice, no feedback',
   r.step(HOLD_MS - 1)
   assert.deepEqual(b.writes, [])
   r.step(1)
-  assert.equal(b.overrides.get('A'), LEVEL)
+  receiving(b.overrides.get('A'))
   assert.equal(b.radio.view().source, 'CH')
   r.step(2000)
   assert.deepEqual(b.writes, ['set A'])
@@ -136,13 +147,13 @@ test('CH, ALL and idle: only the addressed holder changes a voice, no feedback',
   a.tap(3)
   assert.equal(a.radio.view().address, 'ALL')
   a.talk()
-  assert.equal(c.overrides.get('A'), LEVEL)
+  receiving(c.overrides.get('A'))
   assert.equal(c.radio.view().source, 'ALL')
-  assert.equal(b.overrides.get('A'), LEVEL)
+  receiving(b.overrides.get('A'))
   b.release()
   r.step(1000)
   assert.equal(b.overrides.size, 0)
-  assert.equal(c.overrides.get('A'), LEVEL)
+  receiving(c.overrides.get('A'))
   a.release()
   assert.equal(c.overrides.size, 0)
 })
@@ -156,9 +167,9 @@ test('direct call is bound to a single grab, never the next holder or everyone',
   a.tap(4)
   assert.equal(a.radio.view().caption, 'B')
   a.talk()
-  assert.equal(b.overrides.get('A'), LEVEL)
+  receiving(b.overrides.get('A'))
   assert.equal(b.radio.view().source, '個別')
-  assert.equal(b.radio.view().address, 'CH 02')
+  assert.equal(b.radio.view().address, '→ 01')
   assert.deepEqual(c.writes, [])
   b.release()
   const d = r.pick(2, 'D')
@@ -224,7 +235,11 @@ test('respect existing mutes and other overrides, relinquish on external change'
   assert.equal(b.radio.view().state, 'blocked')
   b.overrides.delete('A')
   r.step(40)
-  assert.equal(b.overrides.get('A'), LEVEL)
+  assert.deepEqual(b.writes, [])
+  a.radio.up()
+  r.deliver()
+  a.talk()
+  receiving(b.overrides.get('A'))
   b.overrides.set('A', 0)
   b.release()
   assert.deepEqual(b.writes, ['set A'])
@@ -291,6 +306,11 @@ test('fast release cancels an in-flight host update even before its map catches 
   })
   radio.receive({
     senderId: 'A',
+    timestamp: 900,
+    payload: { unit: 2, session: 'sender000001', kind: 'idle', to: 0, at: 900 },
+  })
+  radio.receive({
+    senderId: 'A',
     timestamp: 1000,
     payload: { unit: 2, session: 'sender000001', kind: 'talk', to: 0, at: 1000 },
   })
@@ -313,4 +333,115 @@ test('one speaker at a time and receiver switches away immediately on tune', () 
   assert.deepEqual([...b.overrides.keys()], ['C'])
   b.tap()
   assert.equal(b.overrides.size, 0)
+})
+
+test('direct calls lock CH and ALL, including a press in progress, until a deliberate tap', () => {
+  for (const initial of [0, 3]) {
+    const r = room(),
+      a = r.pick(1, 'A'),
+      b = r.pick(2, 'B'),
+      c = r.pick(3, 'C')
+    r.deliver()
+    b.tap(initial)
+    const original = b.radio.view().address
+    a.tap(4)
+    a.radio.down()
+    r.step(200)
+    b.radio.down()
+    r.step(300)
+    assert.equal(b.radio.view().source, '個別')
+    a.radio.up()
+    r.step(600)
+    b.radio.up()
+    b.talk()
+    assert.equal(b.radio.view().state, 'reply')
+    assert.deepEqual(c.writes, [])
+    assert.deepEqual(a.writes, [])
+    b.radio.up()
+    b.tap()
+    assert.equal(b.radio.view().caption, 'A')
+    b.talk()
+    receiving(a.overrides.get('B'))
+    assert.deepEqual(c.writes, [])
+    b.radio.up()
+    b.tap()
+    assert.equal(b.radio.view().address, original)
+  }
+})
+
+test('caller leaving during reply confirmation cannot redirect the reply', () => {
+  const r = room(),
+    a = r.pick(1, 'A'),
+    b = r.pick(2, 'B'),
+    c = r.pick(3, 'C')
+  a.tap(4)
+  a.talk()
+  a.release()
+  const d = r.pick(1, 'D')
+  r.step(200)
+  b.talk()
+  assert.equal(b.radio.view().state, 'lost')
+  assert.deepEqual(c.writes, [])
+  assert.deepEqual(d.writes, [])
+})
+
+test('a talk alone cannot join, and a conflicting sender cannot replace the speaker', () => {
+  const r = room(),
+    b = r.pick(2, 'B')
+  r.held.set(1, 'A')
+  r.held.set(3, 'C')
+  const send = (senderId: string, kind: Packet['kind'], session = 'session00001') => {
+    r.step(90)
+    b.radio.receive({ senderId, timestamp: r.now(), payload: { unit: 1, kind, at: r.now(), session, to: 1 } })
+  }
+  send('A', 'talk')
+  assert.deepEqual(b.writes, [])
+  send('A', 'idle')
+  send('A', 'talk')
+  send('C', 'talk')
+  send('A', 'talk')
+  send('C', 'idle', 'session00002')
+  send('C', 'talk', 'session00002')
+  assert.equal(b.radio.view().peers, 0)
+  assert.deepEqual(b.writes, ['set A', 'clear A'])
+  r.step(3100)
+  send('C', 'idle')
+  send('C', 'talk')
+  assert.equal(b.overrides.size, 0)
+})
+
+test('send errors do not skip expiry, release retries a transient host exception', () => {
+  for (const closing of [true, false]) {
+    const r = room(),
+      a = r.pick(1, 'A'),
+      b = r.pick(2, 'B')
+    a.talk()
+    r.faults.send = true
+    r.faults.clear = 1
+    if (closing) b.release()
+    else {
+      r.skip(1100)
+      b.radio.tick()
+      b.radio.tick()
+    }
+    assert.deepEqual(b.writes, ['set A', 'clear A'])
+  }
+})
+
+test('external overrides at the old level or zero survive, no reacquisition after removal', () => {
+  for (const level of [0.78, 0, undefined]) {
+    const r = room(),
+      a = r.pick(1, 'A'),
+      b = r.pick(2, 'B')
+    a.talk()
+    if (level === undefined) b.overrides.delete('A')
+    else b.overrides.set('A', level)
+    r.step(200)
+    assert.equal(b.radio.view().state, 'blocked')
+    a.radio.up()
+    r.deliver()
+    b.release()
+    assert.deepEqual(b.writes, ['set A'])
+    assert.equal(b.overrides.get('A'), level)
+  }
 })

@@ -142,7 +142,7 @@ function Lab() {
         if (i || route === 'off') incoming(i, 'idle', 1)
       })
     const first = setTimeout(advertise, 125)
-    const timer = setInterval(advertise, 1800)
+    const timer = setInterval(advertise, 1000)
     return () => {
       clearTimeout(first)
       clearInterval(timer)
@@ -152,7 +152,7 @@ function Lab() {
     if (!held || route === 'off') return
     const talk = () => incoming(0, 'talk', route === 'ALL' ? 0 : route === '個別' ? stats.here : 1)
     talk()
-    const timer = setInterval(talk, 220)
+    const timer = setInterval(talk, 160)
     return () => {
       clearInterval(timer)
       incoming(0, 'idle', 1)
@@ -221,7 +221,7 @@ function Lab() {
         <p className="help">
           短押しで CH 1 → 2 → 3 → ALL → 個人
           <br />
-          長押しで送信。離すと終了します。
+          長押しで最長10秒送信。個別着信後は短押しで返信先を確定。
         </p>
         <div className="test">子機 02（Aoi）からの模擬送信</div>
         <div className="row">

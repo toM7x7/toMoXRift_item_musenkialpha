@@ -15,8 +15,8 @@ export const role = query.get('role')
 export const paired = role === 'guest' || role === 'sender'
 export const unit = role === 'sender' ? 2 : 1
 const bus = paired ? new BroadcastChannel('relay-test-' + query.get('pair')) : null
-const topic = 'relay04:' + labId
-export const key = (n: number) => topic + ':' + n
+const topic = 'relay04:v3:' + labId
+export const key = (n: number) => 'relay04:' + labId + ':' + n
 const entries = new Map<string, GrabbableEntry>()
 const holds = new Set<() => void>()
 const subscriptions = new Map<string, Set<(payload: unknown) => void>>()

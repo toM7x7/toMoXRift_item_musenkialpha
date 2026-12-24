@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useThree } from '@react-three/fiber'
 import {
   Grabbable,
   useGrabbableContext,
@@ -94,12 +95,14 @@ function randomAddress() {
 }
 
 function Live({ id }: { id: string }) {
+  const xr = useThree((s) => s.gl.xr)
   const grab = useGrabbableContext()
   const { localUser, remoteUsers } = useUsers()
   const clock = useServerClock()
   const audio = useWorldAudio()
   const voice = useVoiceVolumeOverride()
   const radio = useRef<Radio | null>(null)
+  const previousGrab = useRef<Slot | undefined>(undefined)
   const [display, setDisplay] = useState<View>(offline)
   const held = () => SLOTS.filter((slot) => grab.isHeldByMe(code(id, slot)))
   // A bitmask is a stable external-store snapshot. Two hands on two sets suspend both.
@@ -123,7 +126,7 @@ function Live({ id }: { id: string }) {
         : v,
     )
   }
-  const send = useInstanceEvent<Packet>('relay04:' + id, (event) => {
+  const send = useInstanceEvent<Packet>('relay04:v3:' + id, (event) => {
     if (!radio.current) return
     radio.current.receive(event)
     refresh()
@@ -137,6 +140,7 @@ function Live({ id }: { id: string }) {
   latest.current = { clock, grab, voice, audio, send, remoteUsers, held }
   useLayoutEffect(() => {
     if (!mine || !self || !clock.synced) {
+      if (!mask) previousGrab.current = undefined
       setDisplay(!mine ? offline : { ...offline, caption: !self ? 'ユーザー情報待ち' : '時刻同期待ち' })
       return
     }
@@ -147,23 +151,30 @@ function Live({ id }: { id: string }) {
     }
     const start = () => {
       if (!active() || radio.current) return
-      radio.current = new Radio(mine, randomAddress(), self, {
-        now: () => latest.current.clock.now(),
-        active,
-        send: (p) => latest.current.send(p),
-        remote: (slot, user) => {
-          const c = latest.current
-          if (!c.grab.isHeld?.(code(id, slot)) || c.grab.isHeldByMe(code(id, slot))) return null
-          const person = c.remoteUsers.find((u) => u.id === user)
-          return person ? person.displayName || '子機 0' + slot : null
+      radio.current = new Radio(
+        mine,
+        randomAddress(),
+        self,
+        {
+          now: () => latest.current.clock.now(),
+          active,
+          send: (p) => latest.current.send(p),
+          remote: (slot, user) => {
+            const c = latest.current
+            if (!c.grab.isHeld?.(code(id, slot)) || c.grab.isHeldByMe(code(id, slot))) return null
+            const person = c.remoteUsers.find((u) => u.id === user)
+            return person ? person.displayName || '子機 0' + slot : null
+          },
+          voice: {
+            getOverrides: () => latest.current.voice.getOverrides(),
+            setOverride: (user, value) => latest.current.voice.setOverride(user, value),
+            clearOverride: (user) => latest.current.voice.clearOverride(user),
+          },
+          cue: sounds.cue,
         },
-        voice: {
-          getOverrides: () => latest.current.voice.getOverrides(),
-          setOverride: (user, value) => latest.current.voice.setOverride(user, value),
-          clearOverride: (user) => latest.current.voice.clearOverride(user),
-        },
-        cue: sounds.cue,
-      })
+        previousGrab.current === mine,
+      )
+      previousGrab.current = mine
       refresh()
     }
     const stop = () => {
@@ -182,6 +193,21 @@ function Live({ id }: { id: string }) {
       refresh()
     }
     const visibility = () => (document.hidden ? suspend() : start())
+    let session: XRSession | null = null
+    const xrVisibility = () => {
+      if (session?.visibilityState !== 'visible') blur()
+    }
+    const xrChanged = () => {
+      session?.removeEventListener('visibilitychange', xrVisibility)
+      session?.removeEventListener('inputsourceschange', blur)
+      session = xr.getSession()
+      session?.addEventListener('visibilitychange', xrVisibility)
+      session?.addEventListener('inputsourceschange', blur)
+      blur()
+    }
+    xr.addEventListener('sessionstart', xrChanged)
+    xr.addEventListener('sessionend', xrChanged)
+    xrChanged()
     start()
     const tick = setInterval(() => {
       if (!radio.current) return
@@ -199,6 +225,7 @@ function Live({ id }: { id: string }) {
       }
     })
     window.addEventListener('blur', blur)
+    window.addEventListener('pointercancel', blur)
     window.addEventListener('pagehide', suspend)
     window.addEventListener('pageshow', start)
     window.addEventListener('focus', start)
@@ -207,13 +234,18 @@ function Live({ id }: { id: string }) {
       clearInterval(tick)
       unsub()
       window.removeEventListener('blur', blur)
+      window.removeEventListener('pointercancel', blur)
+      xr.removeEventListener('sessionstart', xrChanged)
+      xr.removeEventListener('sessionend', xrChanged)
+      session?.removeEventListener('visibilitychange', xrVisibility)
+      session?.removeEventListener('inputsourceschange', blur)
       window.removeEventListener('pagehide', suspend)
       window.removeEventListener('pageshow', start)
       window.removeEventListener('focus', start)
       document.removeEventListener('visibilitychange', visibility)
       stop()
     }
-  }, [mine, self, id, clock.synced, clock.timeJumpCount, grab.subscribeGrabbedId])
+  }, [mask, mine, self, id, clock.synced, clock.timeJumpCount, grab.subscribeGrabbedId, xr])
 
   return (
     <>

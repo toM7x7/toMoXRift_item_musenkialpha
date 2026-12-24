@@ -8,7 +8,13 @@ const dark = '#071b26',
   white = '#f4f9ff',
   dim = '#abbdce'
 const color = (slot: Slot, v?: View) =>
-  v?.state === 'tx' ? '#ff624d' : v?.state === 'rx' ? '#58ffba' : PAINT[slot - 1]
+  v?.state === 'tx'
+    ? '#ff624d'
+    : v?.state === 'rx'
+      ? '#58ffba'
+      : v?.state === 'reply'
+        ? '#ffcf68'
+        : PAINT[slot - 1]
 
 export function canvas(w: number, h: number) {
   const el = document.createElement('canvas')
@@ -123,9 +129,11 @@ export function drawHud(c: Pen, slot: Slot, v: View, frame: number) {
       ? 'RX  ' + v.source
       : v.state === 'tx'
         ? 'TX  送信'
-        : v.state === 'offline'
-          ? '休止'
-          : 'ほか ' + v.peers + ' 台'
+        : v.state === 'reply'
+          ? '返信確認'
+          : v.state === 'offline'
+            ? '休止'
+            : 'ほか ' + v.peers + ' 台'
   label(c, badge, 552, 65, 38, tint, 205, 'right')
   // Decorative meter only. No microphone input.
   for (let i = 0; i < 14; i++) {
@@ -134,11 +142,18 @@ export function drawHud(c: Pen, slot: Slot, v: View, frame: number) {
       : 9
     rect(194 + i * 11, 65 - h / 2, 6, h, 3, active ? tint : '#345064')
   }
-  label(c, '送信先', 50, 152, 41, dim, 132)
+  const direct = v.state === 'rx' && v.source === '個別'
+  label(c, direct ? '着信元' : v.state === 'reply' ? '返信先' : '送信先', 50, 152, 41, dim, 132)
   label(c, v.address, 553, 151, 96, white, 353, 'right')
   const who = Array.from(v.caption).slice(0, 12).join('')
   label(c, (v.state === 'rx' ? '受信中　' : '') + who, 300, 237, 49, tint, 505, 'center')
-  label(c, '短押し  切替', 157, 322, 38, white, 234, 'center')
-  rect(298, 302, 4, 40, 2, '#516978')
-  label(c, '長押し  送信', 441, 322, 38, white, 234, 'center')
+  const help = direct
+    ? '個別着信中'
+    : v.state === 'reply'
+      ? '短押しで返信先を確定'
+      : v.state === 'lost'
+        ? '短押しで宛先を選択'
+        : '短押し  切替　｜　長押し  送信'
+  label(c, help, 300, 305, 32, v.state === 'reply' ? tint : white, 526, 'center')
+  label(c, '近くにも声が届きます', 300, 342, 31, '#cfe2ed', 522, 'center')
 }
