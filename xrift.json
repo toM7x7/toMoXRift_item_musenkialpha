@@ -1,0 +1,10 @@
+{
+  "item": {
+    "distDir": "./dist",
+    "buildCommand": "npm run build",
+    "title": "RELAY 04 ｜ トランシーバー",
+    "description": "親機と4台の子機。Grabで無線に参加、手放すと退出。使うボタンを短く押すとCH 1〜3、ALL、個人の順に切り替わります。長押しで送信、離すと終了。ALLは同じ親機の子機を持つ全員宛て。XRiftのボイスチャットを使い、普段どおり近くの人にも声は聞こえます。メーターは送受信の演出です。",
+    "thumbnailPath": "thumbnail.png",
+    "ignore": ["**/*.map", "**/*.d.ts", "**/index.html"]
+  }
+}

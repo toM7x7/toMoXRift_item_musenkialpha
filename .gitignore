@@ -1,0 +1,10 @@
+node_modules/
+dist/
+output/
+.xrift/
+*.log
+.env
+.env.*
+.playwright/
+.DS_Store
+Thumbs.db
